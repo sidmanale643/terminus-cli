@@ -7,6 +7,7 @@ import time
 
 from terminus.agent import Agent
 from terminus.commands.registry import CommandRegistry
+from terminus.config import PROVIDER_API_KEY_ENV
 from terminus.utils import discover_skills
 from ui.theme import COLORS
 from terminus.utils import process_file_references
@@ -267,7 +268,11 @@ class TerminusCLI:
         if command_name == "/models" and not argument:
             selected = self.display.select_model_ui(current_model=self.agent.model)
             if selected:
-                self.agent.switch_model(selected)
+                try:
+                    self.agent.switch_model(selected)
+                except ValueError as exc:
+                    self.display.render_error(str(exc))
+                    return True
                 self.display.print_message(
                     f"[green]Switched model to[/green] [bold]{selected.name}[/bold]"
                 )
@@ -286,10 +291,7 @@ class TerminusCLI:
 
                 provider_name, api_key = result
 
-                env_var_map = {
-                    "openrouter": "OPEN_ROUTER_API_KEY",
-                }
-                env_var = env_var_map.get(provider_name)
+                env_var = PROVIDER_API_KEY_ENV.get(provider_name)
                 if not env_var:
                     self.display.render_error(f"Unknown provider: {provider_name}")
                     return True
@@ -300,7 +302,7 @@ class TerminusCLI:
                 set_key(env_path, env_var, api_key)
                 os.environ[env_var] = api_key
 
-                self.agent.llm_service.set_api_key(api_key)
+                self.agent.llm_service.set_api_key(api_key, provider_name=provider_name)
                 self.display.render_success_message(
                     f"API key configured for {provider_name}. "
                     f"Use /models to switch to a {provider_name} model."
@@ -450,9 +452,17 @@ class TerminusCLI:
             return
         self.display.render_success_message(f"Skill '{skill_name}' loaded into context")
 
+    def _show_model_selection_warning(self):
+        warning = self.agent.model_selection_warning
+        if not warning:
+            return
+        self.display.render_error(warning)
+        self.agent.model_selection_warning = None
+
     def run_interactive(self):
         self.display.start_interactive()
         self.display.render_banner()
+        self._show_model_selection_warning()
         while True:
             try:
                 self.stop_event.clear()
@@ -508,26 +518,54 @@ class TerminusCLI:
 
     def run_single_query(self, query: str):
         self.display.render_banner()
+        self._show_model_selection_warning()
         if CommandRegistry.is_command(query):
             self.execute_command(query)
         else:
             self.process_query(query)
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="terminus",
         description="AI-powered development companion for the command line",
     )
     parser.add_argument(
+        "--provider",
+        choices=tuple(PROVIDER_API_KEY_ENV),
+        help=(
+            "Model provider. Defaults to openrouter. "
+            "xai calls https://api.x.ai/v1 and defaults to grok-4.7."
+        ),
+    )
+    parser.add_argument(
+        "--model",
+        help=(
+            "Model id from the configured catalog. "
+            "With --provider xai and no --model, grok-4.7 is used."
+        ),
+    )
+    parser.add_argument(
         "query", nargs="*", help="Single query to run (non-interactive)"
     )
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
 
     invoked_dir = os.getcwd()
     cli = TerminusCLI(cwd=invoked_dir)
 
     try:
+        if args.provider or args.model:
+            try:
+                cli.agent.configure_selection(
+                    provider=args.provider, model_name=args.model
+                )
+            except ValueError as exc:
+                raise SystemExit(f"Error: {exc}") from exc
         if args.query:
             cli.run_single_query(" ".join(args.query))
         else:

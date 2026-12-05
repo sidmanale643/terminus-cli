@@ -21,6 +21,7 @@ from terminus.cli.terminal import (
     read_terminal_line,
 )
 from terminus.commands.registry import CommandRegistry
+from terminus.config import PROVIDER_API_KEY_ENV
 from terminus.llm.models import available_models
 from ui.display_text import (
     ACTIVITY_LINE_MAX,
@@ -1107,7 +1108,7 @@ class RichDisplay:
 
     def connect_provider_ui(self) -> tuple[str, str] | None:
         self._suspend_screen()
-        providers = ["openrouter"]
+        providers = list(PROVIDER_API_KEY_ENV)
         self.console.print(
             Panel(
                 Text(
