@@ -17,7 +17,7 @@ Terminus runs in the directory you start it from. Ask questions in plain languag
 - **Interactive terminal UI:** A Rich terminal interface with streamed responses, tool activity, status updates, a todo panel, and model and context information.
 - **Autonomous agent loop:** The model can inspect the repository, choose tools, evaluate their results, and keep going until a task is complete.
 - **Codebase operations:** Read, create, and edit files; search text and paths; list directories; and run shell commands.
-- **OpenRouter support:** Use the registered model provider and switch models without leaving the app.
+- **OpenRouter and xAI:** Use OpenRouter or call Grok through the xAI API. Switch provider and model from the terminal or with CLI flags.
 - **Persistent sessions:** Conversation history is stored locally in SQLite and remains available across multi-step work.
 - **Automatic context management:** Large tool outputs are trimmed at 50% of the model context window, and conversations are compacted at 75%.
 - **Skills and project instructions:** Load reusable skills and repository guidance from the working tree.
@@ -44,7 +44,7 @@ The agent repeats this cycle for up to 50 iterations. Tool calls and output are 
 
 - Python 3.11 or newer
 - [uv](https://docs.astral.sh/uv/)
-- An OpenRouter API key
+- An API key for OpenRouter, xAI, or both
 
 ## Installation
 
@@ -67,9 +67,12 @@ Add at least one provider key to `.env`:
 ```dotenv
 # Default provider
 OPEN_ROUTER_API_KEY=your_openrouter_api_key
+
+# xAI (Grok). Required only when the xai provider is selected.
+XAI_API_KEY=your_xai_api_key
 ```
 
-> **Important:** Use the underscored `OPEN_ROUTER_API_KEY`. The current `.env.sample` uses `OPENROUTER_API_KEY`, but the OpenRouter provider and the `/connect` command read `OPEN_ROUTER_API_KEY`.
+OpenRouter reads `OPEN_ROUTER_API_KEY`. xAI reads `XAI_API_KEY`. `/connect` writes the key for the provider you pick into `~/.terminus/.env`.
 
 Then run Terminus from the project you want to work on:
 
@@ -113,6 +116,24 @@ You can also use the module entry point:
 uv run python -m terminus "Explain the project architecture"
 ```
 
+### Choose a provider and model
+
+OpenRouter and `deepseek/deepseek-v4-flash-0731` are the defaults. Pass `--provider xai` to call the xAI API at `https://api.x.ai/v1`. When xAI is selected and `--model` is omitted, Terminus uses `grok-4.7`.
+
+```bash
+terminus --provider xai "Summarize this codebase"
+terminus --provider xai --model grok-4.7 "Explain the request flow in @src/terminus/__main__.py"
+terminus --provider openrouter --model deepseek/deepseek-v4-flash-0731 "Summarize this codebase"
+```
+
+The same flags work with the module entry point:
+
+```bash
+uv run python -m terminus --provider xai "Explain the project architecture"
+```
+
+In interactive mode, run `/connect`, choose `xai`, paste your key, then run `/models` and select `grok-4.7`. Selecting xAI without `XAI_API_KEY` set stops with an error that names that variable.
+
 ### File references
 
 Prefix a relative path with `@` to load its contents into your request:
@@ -139,7 +160,7 @@ These commands are available in interactive mode:
 | `/reset` | Clear the current session and start fresh. |
 | `/clear` | Clear and redraw the terminal interface. |
 | `/models` | Open the model picker and switch the active model and provider. |
-| `/connect` | Save the OpenRouter API key to your user-level `~/.terminus/.env`. |
+| `/connect` | Save an OpenRouter or xAI API key to your user-level `~/.terminus/.env`. |
 | `/copy` | Copy the last assistant response to the system clipboard. |
 | `/skills` | List skills discovered in the project and built-in `.skills/` directories. |
 | `/skill [name]` | Pick or load a skill into the current conversation. |
@@ -169,13 +190,14 @@ The shell tool is instructed to refuse destructive commands and package installs
 
 ## Model providers
 
-Terminus currently registers one provider:
+Terminus registers two providers:
 
-| Provider | Environment variable | Notes |
-| --- | --- | --- |
-| OpenRouter | `OPEN_ROUTER_API_KEY` | Default provider. Provides access to the models listed in the model picker. |
+| Provider | Environment variable | Default model | Notes |
+| --- | --- | --- | --- |
+| OpenRouter | `OPEN_ROUTER_API_KEY` | `deepseek/deepseek-v4-flash-0731` | Default provider. |
+| xAI (Grok) | `XAI_API_KEY` | `grok-4.7` | Chat completions go to `https://api.x.ai/v1`. |
 
-Use `/connect` to save a key to your user-level `~/.terminus/.env`, then `/models` to pick a model. Gemini-branded and other third-party models may be available through OpenRouter, but there is no direct Gemini provider in the codebase.
+`grok-4.7` is the current Grok flagship model id from the [xAI models docs](https://docs.x.ai/docs/models) (500k context). Pick a provider with `--provider` or by choosing its model in `/models`. Use `/connect` to save a key to `~/.terminus/.env`. Gemini-branded and other third-party models may be available through OpenRouter; there is no direct Gemini provider in the codebase.
 
 ## Configuration
 
@@ -183,6 +205,7 @@ Terminus loads environment variables from `~/.terminus/.env` (user-level, set vi
 
 ```dotenv
 OPEN_ROUTER_API_KEY=your_openrouter_api_key
+XAI_API_KEY=your_xai_api_key
 
 # Optional web search
 TAVILY_API_KEY=your_tavily_api_key
@@ -233,7 +256,7 @@ terminus-cli/
 │       ├── agent/           # Agent loop, responses, and tool execution
 │       ├── cli/             # CLI controller and terminal helpers
 │       ├── commands/        # Interactive command registry
-│       ├── llm/             # OpenRouter provider, models, and service
+│       ├── llm/             # OpenRouter and xAI providers, models, and service
 │       ├── mission/         # Mission orchestration and durable state
 │       ├── prompts/         # Agent, init, and compaction prompts
 │       ├── tools/           # Built-in agent tools
@@ -278,6 +301,7 @@ Run tests:
 uv run python tests/test_ask_question.py
 uv run python tests/test_bash.py
 uv run python tests/test_skills.py
+uv run python tests/test_xai_provider.py
 ```
 
 Additional tests are available in `tests/`. Some require provider keys or a working terminal environment.

@@ -11,7 +11,11 @@ from terminus.agent.tool_runner import AgentToolRunner
 from terminus.context import ContextManager, SKILL_MESSAGE_PREFIX
 from terminus.config import DEFAULT_MODEL
 from terminus.llm.service import LLMService
-from terminus.llm.models import available_models
+from terminus.llm.models import (
+    available_models,
+    default_model_for_provider,
+    model_by_name,
+)
 from terminus.prompts.init_prompt import get_init_prompt
 from terminus.prompts.system_prompt import get_system_prompt
 from terminus.session import SessionHistory
@@ -54,6 +58,7 @@ class Agent:
         self.tool_registry = tool_registry if tool_registry else ToolRegistry()
         self.tool_runner = AgentToolRunner(self)
         self.model = DEFAULT_MODEL
+        self.model_selection_warning: str | None = None
 
         model_context_size = next(
             (
@@ -224,16 +229,46 @@ class Agent:
             return
         for model in self.available_models:
             if model.name == saved_name:
-                self.switch_model(model)
+                try:
+                    self.switch_model(model)
+                except ValueError as exc:
+                    self.model_selection_warning = (
+                        f"{exc} The saved model '{model.name}' was not activated."
+                    )
                 return
 
     def switch_model(self, model):
         if model not in self.available_models:
             raise ValueError("Select the correct model")
+        self.llm_service.set_active_provider(model.provider)
         self.model = model.name
+        self.model_selection_warning = None
         self.context_manager.model_context_size = model.context_size
         self.context_manager.model_name = model.name
         self.session_manager.set_preference("last_model", model.name)
+
+    def configure_selection(
+        self, provider: str | None = None, model_name: str | None = None
+    ) -> None:
+        if provider is None and model_name is None:
+            return
+        if model_name is not None:
+            selected = model_by_name(model_name)
+            if selected is None:
+                names = ", ".join(model.name for model in self.available_models)
+                raise ValueError(
+                    f"Unknown model '{model_name}'. Available models: {names}"
+                )
+            if provider is not None and selected.provider != provider:
+                raise ValueError(
+                    f"Model '{model_name}' belongs to provider '{selected.provider}', "
+                    f"not '{provider}'."
+                )
+            self.switch_model(selected)
+            return
+        if provider is None:
+            return
+        self.switch_model(default_model_for_provider(provider))
 
     @staticmethod
     def _tool_call_field(tool_call, field, default=None):
